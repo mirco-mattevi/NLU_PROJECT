@@ -161,3 +161,16 @@ lr=0.0005 | dev slot F1: 0.9284 +- 0.0054 | test slot F1: 0.8781 +- 0.0045 | tes
 [lr tuning] starting from {'lr': 0.005, 'd_model': 512, 'n_heads': 1, 'num_layers': 1, 'ff_dim': 20, 'dropout': 0.0} (dev slot F1 to beat: 0.9429)
 lr=0.0005 | dev slot F1: 0.9383 +- 0.0018 | test slot F1: 0.8818 +- 0.0049 | test intent acc: 0.9091 +- 0.0150 | 3.7 min
 --> no lr improves the dev slot F1, kept lr=0.005
+
+[dropout tuning] starting from {'lr': 0.005, 'd_model': 128, 'n_heads': 1, 'num_layers': 1, 'ff_dim': 20, 'dropout': 0.0} (dev slot F1 to beat: -1.0000)
+dropout=0.0 | dev slot F1: 0.9429 +- 0.0048 | test slot F1: 0.8934 +- 0.0067 | test intent acc: 0.9234 +- 0.0119 | 1.9 min
+dropout=0.1 | dev slot F1: 0.9427 +- 0.0071 | test slot F1: 0.8954 +- 0.0045 | test intent acc: 0.9178 +- 0.0077 | 1.8 min
+dropout=0.2 | dev slot F1: 0.9402 +- 0.0057 | test slot F1: 0.8901 +- 0.0063 | test intent acc: 0.9203 +- 0.0072 | 1.6 min
+dropout=0.3 | dev slot F1: 0.9401 +- 0.0070 | test slot F1: 0.8907 +- 0.0040 | test intent acc: 0.9122 +- 0.0166 | 1.7 min
+dropout=0.5 | dev slot F1: 0.9442 +- 0.0057 | test slot F1: 0.8957 +- 0.0060 | test intent acc: 0.9189 +- 0.0096 | 2.1 min
+--> best dropout=0.5 | dev slot F1: 0.9442 +- 0.0057 | test slot F1: 0.8957 +- 0.0060 | test intent acc: 0.9189 +- 0.0096
+
+[lr tuning] starting from {'lr': 0.005, 'd_model': 128, 'n_heads': 1, 'num_layers': 1, 'ff_dim': 20, 'dropout': 0.5} (dev slot F1 to beat: 0.9442)
+lr=0.01 | dev slot F1: 0.9333 +- 0.0030 | test slot F1: 0.8963 +- 0.0067 | test intent acc: 0.9035 +- 0.0181 | 1.9 min
+lr=0.001 | dev slot F1: 0.9295 +- 0.0044 | test slot F1: 0.8748 +- 0.0075 | test intent acc: 0.9086 +- 0.0055 | 3.6 min
+--> no lr improves the dev slot F1, kept lr=0.005
