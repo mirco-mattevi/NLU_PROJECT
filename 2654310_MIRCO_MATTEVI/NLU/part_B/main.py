@@ -1,11 +1,16 @@
-# This file is used to run your functions and print the results
-# Please write your fuctions or classes in the functions.py
 
 import os
+from functools import partial
 
-from utils import build_label_vocab, create_dev_split, load_data
+import torch
+from torch.utils.data import DataLoader
+from transformers import AutoTokenizer
+
+from functions import run_tuning
+from utils import IntentsAndSlots, Lang, collate_fn, create_dev_split, load_data
 
 if __name__ == "__main__":
+    DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
     DATASET_DIR = os.path.join("dataset", "ATIS")
 
     tmp_train_raw = load_data(os.path.join(DATASET_DIR, "train.json"))
@@ -13,16 +18,38 @@ if __name__ == "__main__":
     train_raw, dev_raw = create_dev_split(tmp_train_raw, portion=0.10)
 
     corpus = train_raw + dev_raw + test_raw
-    slots = [line['slots'] for line in corpus]
-    intents = [line['intent'] for line in corpus]
-    flat_slots = [s for line in slots for s in line.split()]
-    slot2id, intent2id = build_label_vocab(flat_slots, intents)
+    # sorted: the order of a set of strings changes at every Python start, and so would the label ids
+    slots = sorted(set(sum([line['slots'].split() for line in corpus], []))) # get all slots in the corpus
+    intents = sorted(set([line['intent'] for line in corpus])) # get all intents in the corpus
+    lang = Lang(intents, slots)
 
-    # TODO: for each backbone ("openai-community/gpt2" -> JointGPT2,
-    # "bert-base-uncased" -> JointBERT):
-    #   1. tokenize train/dev/test with the model's own AutoTokenizer
-    #      (is_split_into_words=True), then align slot labels to sub-tokens
-    #      with utils.align_labels_with_tokens.
-    #   2. build DataLoaders over the tokenized batches.
-    #   3. fine-tune with functions.train_loop / functions.eval_loop.
-    #   4. print intent accuracy and slot F1 for each model.
+    os.makedirs("bin", exist_ok=True)
+    os.makedirs("plots", exist_ok=True)
+
+    def get_tune(model_name, **tokenizer_kwargs):
+        """Tokenizes the 3 splits with the tokenizer of `model_name` and returns run_tuning bound to their loaders."""
+        tokenizer = AutoTokenizer.from_pretrained(model_name, **tokenizer_kwargs)
+        if tokenizer.pad_token is None: # GPT2 has no pad token (as in LAB05)
+            tokenizer.pad_token = tokenizer.eos_token
+
+        def collate(batch):
+            return collate_fn(batch, device=DEVICE, pad_token_id=tokenizer.pad_token_id)
+
+        train_loader = DataLoader(IntentsAndSlots(train_raw, lang, tokenizer), batch_size=128, collate_fn=collate, shuffle=True)
+        dev_loader = DataLoader(IntentsAndSlots(dev_raw, lang, tokenizer), batch_size=64, collate_fn=collate)
+        test_loader = DataLoader(IntentsAndSlots(test_raw, lang, tokenizer), batch_size=64, collate_fn=collate)
+        return partial(
+            run_tuning, lang=lang, device=DEVICE,
+            train_loader=train_loader, dev_loader=dev_loader, test_loader=test_loader,
+        )
+
+    # TODO (exercise 2.B): experiments, one model at a time (see README)
+    # BERT
+    # tune = get_tune("bert-base-uncased")
+    # config = {"arch": "bert", "model_name": "bert-base-uncased", "lr": 5e-5, "dropout": 0.1}
+    # config, best_f1, _ = tune("lr", [...], config, -1)
+    #
+    # GPT2: add_prefix_space is required by the GPT2 tokenizer with pre-split words
+    # tune = get_tune("openai-community/gpt2", add_prefix_space=True)
+    # config = {"arch": "gpt2", "model_name": "openai-community/gpt2", "lr": 5e-5, "dropout": 0.1}
+    # config, best_f1, _ = tune("lr", [...], config, -1)

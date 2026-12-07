@@ -1,19 +1,10 @@
-# Joint intent classification / slot filling heads on top of pretrained GPT2
-# and BERT (Part 2.B). No notebook skeleton exists for this part: these are
-# documented stubs following the architecture described in the assignment and
-# in the Joint BERT paper (https://arxiv.org/abs/1902.10909).
-#
-# Both models are multi-task: one linear layer tags every (sub-word) token
-# with a slot label, another classifies the whole utterance's intent. What
-# differs between them is how the utterance-level representation for intent
-# classification is obtained, since only BERT has a [CLS] token.
+# Joint intent classification and slot filling on top of pretrained GPT2 and BERT.
 
 import torch.nn as nn
 from transformers import BertModel, GPT2Model
 
-
 class JointBERT(nn.Module):
-    """BERT encoder with a slot-tagging head and a [CLS]-pooled intent-classification head."""
+    """BERT encoder with a slot-tagging head and an intent head on the [CLS] token."""
 
     def __init__(self, model_name, n_slots, n_intents, dropout=0.1):
         """
@@ -30,20 +21,25 @@ class JointBERT(nn.Module):
 
         self.dropout = nn.Dropout(dropout)
         self.slot_out = nn.Linear(hidden_size, n_slots)
-        # BERT prepends a [CLS] token to every sequence: its pooled representation
-        # (pooler_output) is the standard choice for sequence-level classification.
         self.intent_out = nn.Linear(hidden_size, n_intents)
 
-        # TODO (exercise 2.B): implement forward() using self.bert(input_ids,
-        # attention_mask=attention_mask), then:
-        #   - slots = self.slot_out(self.dropout(outputs.last_hidden_state))
-        #   - intent = self.intent_out(self.dropout(outputs.pooler_output))
-        # Sub-word alignment: slot labels must be assigned to each word's first
-        # sub-token only (build this at data-loading time in utils.py, not here).
+    def forward(self, input_ids, attention_mask):
+        """
+        Args:
+            input_ids: sub-token ids, shape (B, L).
+            attention_mask: 1 on real tokens, 0 on padding, shape (B, L).
+        Returns:
+            Tuple (slots, intent): per-token logits (B, L, n_slots), per-utterance logits (B, n_intents).
+        """
+        # TODO (exercise 2.B):
+        #   outputs = self.bert(input_ids, attention_mask=attention_mask)
+        #   slots = self.slot_out(self.dropout(outputs.last_hidden_state))
+        #   intent = self.intent_out(self.dropout(outputs.pooler_output))
+        raise NotImplementedError
 
 
 class JointGPT2(nn.Module):
-    """GPT2 encoder with a slot-tagging head and a last-token-pooled intent-classification head."""
+    """GPT2 decoder with a slot-tagging head and an intent head on the last real token."""
 
     def __init__(self, model_name, n_slots, n_intents, dropout=0.1):
         """
@@ -60,15 +56,21 @@ class JointGPT2(nn.Module):
 
         self.dropout = nn.Dropout(dropout)
         self.slot_out = nn.Linear(hidden_size, n_slots)
-        # GPT2 has no [CLS] token, so intent classification must instead pool
-        # the hidden state at each sequence's last non-pad position (its
-        # right-to-left causal context already saw the whole utterance).
+        # GPT2 has no [CLS] token: with causal attention only the last real token has
+        # seen the whole utterance
         self.intent_out = nn.Linear(hidden_size, n_intents)
 
-        # TODO (exercise 2.B): implement forward() using self.gpt2(input_ids,
-        # attention_mask=attention_mask), then:
-        #   - slots = self.slot_out(self.dropout(outputs.last_hidden_state))
-        #   - last_idx = attention_mask.sum(dim=1) - 1  # index of the last real token
-        #   - pooled = outputs.last_hidden_state[torch.arange(B), last_idx]
-        #   - intent = self.intent_out(self.dropout(pooled))
-        # Sub-word alignment: same as JointBERT, done in utils.py.
+    def forward(self, input_ids, attention_mask):
+        """
+        Args:
+            input_ids: sub-token ids, shape (B, L), right-padded.
+            attention_mask: 1 on real tokens, 0 on padding, shape (B, L).
+        Returns:
+            Tuple (slots, intent): per-token logits (B, L, n_slots), per-utterance logits (B, n_intents).
+        """
+        # TODO (exercise 2.B):
+        #   x = self.dropout(self.gpt2(input_ids, attention_mask=attention_mask).last_hidden_state)
+        #   slots = self.slot_out(x)
+        #   last_idx = attention_mask.sum(dim=1) - 1  # last real token (right padding)
+        #   intent = self.intent_out(x[torch.arange(B), last_idx])
+        raise NotImplementedError
