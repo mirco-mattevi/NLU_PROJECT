@@ -3,6 +3,7 @@
 import json
 from collections import Counter
 
+import torch
 import torch.utils.data as data
 from sklearn.model_selection import train_test_split
 
@@ -76,49 +77,92 @@ class Lang:
         self.id2intent = {v: k for k, v in self.intent2id.items()}
 
 
-def align_labels_with_tokens(word_ids, word_labels, pad_label=PAD_LABEL):
+def align_labels_with_tokens(word_ids, word_labels, subtoken="first", pad_label=PAD_LABEL):
     """
     Projects word-level slot labels onto a tokenizer's sub-word tokens.
 
-    Following the Joint BERT paper, only one sub-token of each word keeps its slot
-    label (the first one); every other sub-token, and the special tokens such as
-    [CLS]/[SEP] (whose `word_ids` entry is None), get `pad_label`, so the loss
-    never scores them and they are skipped when decoding the predictions.
+    Only one sub-token of each word keeps its slot
+    label; every other sub-token, and the special tokens such as [CLS]/[SEP] (whose
+    `word_ids` entry is None), get `pad_label`, so the loss never scores them and
+    they are skipped when decoding the predictions.
 
     Args:
-        word_ids: output of the tokenizer's `BatchEncoding.word_ids(i)` for
+        word_ids: output of the tokenizer's `BatchEncoding.word_ids()` for
             one example: one entry per sub-word token, None for special tokens.
         word_labels: slot label ids, one per whitespace-separated word.
+        subtoken: which sub-token of a word carries its label: "first" or "last" (with GPT2's causal attention, the only one that has
+            seen the whole word).
         pad_label: label id ignored by the loss.
     Returns:
         List of label ids, one per sub-word token (same length as word_ids).
     """
-    # TODO (exercise 2.B): for each id in word_ids, emit word_labels[id] the
-    # first time that word index is seen, and pad_label for every subsequent
-    # sub-token of the same word (and for None entries).
-    raise NotImplementedError
+    labels = [pad_label] * len(word_ids)
+    for i, word_id in enumerate(word_ids):
+        if word_id is None: # special token, no word -> no label
+            continue
+        if subtoken == "first":
+            is_selected = (i == 0 or word_ids[i - 1] != word_id) # true if first sub-token of its word
+        else:
+            is_selected = (i == len(word_ids) - 1 or word_ids[i + 1] != word_id) # true if last sub-token of its word
+        if is_selected:
+            labels[i] = word_labels[word_id] # assign labels only to subtokens that carry the word's label
+    return labels
 
 
 class IntentsAndSlots(data.Dataset):
     """Tokenizes raw ATIS examples with a pretrained tokenizer and aligns their slot labels to the sub-tokens."""
 
-    def __init__(self, dataset, lang, tokenizer):
+    def __init__(self, dataset, lang, tokenizer, subtoken="first", append_eos=False):
         """
         Args:
             dataset: list of raw ATIS examples.
             lang: Lang instance, maps slot/intent labels to ids.
-            tokenizer: the pretrained model's tokenizer (GPT2 needs add_prefix_space=True
-                to accept pre-split words).
+            tokenizer: the pretrained model's (fast) tokenizer. GPT2's needs
+                add_prefix_space=True to accept pre-split words.
+            subtoken: which sub-token of a word carries its label ("first" or "last").
+            append_eos: append the tokenizer's eos token at the end of every utterance,
+                to be used for intent classification (GPT2 only: as the CLS token of
+                Part 2.A, it has no slot label).
         """
-        # TODO (exercise 2.B): tokenize every utterance.split() with
-        # is_split_into_words=True, align its slot ids with align_labels_with_tokens,
-        # and keep input_ids, aligned slot ids, intent id and the words (needed by conll).
-        raise NotImplementedError
+        self.words = [] # original words, needed by conll to score the slots
+        self.input_ids = []
+        self.slot_ids = []
+        self.intent_ids = []
+
+        for x in dataset:
+            words = x['utterance'].split()
+            # is_split_into_words: the input of the tokenizer is one utterance already split into the ATIS
+            # words (not a batch of sentences), so the tokenizer only splits each word into
+            # sub-tokens and word_ids()[i] is the ATIS index of the word of sub-token i
+            # (so it keeps the ATIS indexing). From a string, the tokenizer would choose its own
+            # word boundaries ("'s" -> "'" + "s", "st." -> "st" + "."; GPT2 also "dc10" -> "dc" + "10"),
+            # shifting the indices of the following words with respect to their labels
+            encoding = tokenizer(words, is_split_into_words=True)
+            input_ids = encoding['input_ids']
+            word_labels = [lang.slot2id[s] for s in x['slots'].split()]
+            slot_ids = align_labels_with_tokens(encoding.word_ids(), word_labels, subtoken)
+            if append_eos:
+                input_ids = input_ids + [tokenizer.eos_token_id]
+                slot_ids = slot_ids + [PAD_LABEL]
+
+            self.words.append(words)
+            self.input_ids.append(input_ids)
+            self.slot_ids.append(slot_ids)
+            self.intent_ids.append(lang.intent2id[x['intent']])
+
+    def __len__(self):
+        return len(self.input_ids)
+
+    def __getitem__(self, idx):
+        input_ids = torch.LongTensor(self.input_ids[idx])
+        slots = torch.LongTensor(self.slot_ids[idx])
+        intent = self.intent_ids[idx]
+        return {'input_ids': input_ids, 'slots': slots, 'intent': intent, 'words': self.words[idx]}
 
 
 def collate_fn(data, device, pad_token_id):
     """
-    Pads a batch of tokenized utterances and their aligned slot labels.
+    Right-pads a batch of tokenized utterances and their aligned slot labels.
 
     Args:
         data: list of samples from IntentsAndSlots.
@@ -129,6 +173,24 @@ def collate_fn(data, device, pad_token_id):
         Dict with "input_ids", "attention_mask", "y_slots", "intents" tensors
         and the "words" of every utterance.
     """
-    # TODO (exercise 2.B): right-pad input_ids with pad_token_id and slots with
-    # PAD_LABEL, attention_mask = 1 on real tokens, as in Part 2.A's collate_fn.
-    raise NotImplementedError
+    lengths = [len(d['input_ids']) for d in data]
+    max_len = max(lengths)
+    input_ids = torch.LongTensor(len(data), max_len).fill_(pad_token_id)
+    y_slots = torch.LongTensor(len(data), max_len).fill_(PAD_LABEL)
+    # built from the lengths, not from input_ids != pad_token_id: for GPT2 the pad token
+    # is the eos token, which may also be appended as a real token (append_eos)
+    attention_mask = torch.zeros(len(data), max_len, dtype=torch.long)
+    # Fill the tensors with the actual data (before this it was only padding)
+    for i, d in enumerate(data):
+        end = lengths[i]
+        input_ids[i, :end] = d['input_ids']
+        y_slots[i, :end] = d['slots']
+        attention_mask[i, :end] = 1
+
+    return {
+        "input_ids": input_ids.to(device),
+        "attention_mask": attention_mask.to(device),
+        "y_slots": y_slots.to(device),
+        "intents": torch.LongTensor([d['intent'] for d in data]).to(device),
+        "words": [d['words'] for d in data],
+    }

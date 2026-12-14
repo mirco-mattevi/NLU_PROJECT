@@ -26,30 +26,57 @@ if __name__ == "__main__":
     os.makedirs("bin", exist_ok=True)
     os.makedirs("plots", exist_ok=True)
 
-    def get_tune(model_name, **tokenizer_kwargs):
-        """Tokenizes the 3 splits with the tokenizer of `model_name` and returns run_tuning bound to their loaders."""
-        tokenizer = AutoTokenizer.from_pretrained(model_name, **tokenizer_kwargs)
-        if tokenizer.pad_token is None: # GPT2 has no pad token (as in LAB05)
-            tokenizer.pad_token = tokenizer.eos_token
+    loaders_cache = {} # every tokenization is built only once
 
-        def collate(batch):
-            return collate_fn(batch, device=DEVICE, pad_token_id=tokenizer.pad_token_id)
+    def get_loaders(config):
+        """
+        Returns the (train, dev, test) DataLoaders tokenized as required by `config`:
+        tokenizer of config["model_name"], sub-token carrying the slot label
+        (config["subtoken"]) and eos appended for the intent (config["gpt2_cls"]).
+        """
+        subtoken = config.get("subtoken", "first") # BERT: always "first" (as in the paper)
+        append_eos = config.get("gpt2_cls", False) # BERT: has its own [CLS]
+        key = (config["model_name"], subtoken, append_eos)
+        if key not in loaders_cache:
+            if config["arch"] == "gpt2":
+                # GPT2's tokenizer needs add_prefix_space to accept pre-split words, and has
+                # no pad token: padding is masked out anyway by the attention mask
+                tokenizer = AutoTokenizer.from_pretrained(config["model_name"], add_prefix_space=True)
+                tokenizer.pad_token = tokenizer.eos_token
+            else:
+                tokenizer = AutoTokenizer.from_pretrained(config["model_name"])
 
-        train_loader = DataLoader(IntentsAndSlots(train_raw, lang, tokenizer), batch_size=128, collate_fn=collate, shuffle=True)
-        dev_loader = DataLoader(IntentsAndSlots(dev_raw, lang, tokenizer), batch_size=64, collate_fn=collate)
-        test_loader = DataLoader(IntentsAndSlots(test_raw, lang, tokenizer), batch_size=64, collate_fn=collate)
-        return partial(
-            run_tuning, lang=lang, device=DEVICE,
-            train_loader=train_loader, dev_loader=dev_loader, test_loader=test_loader,
-        )
+            def collate(batch):
+                return collate_fn(batch, device=DEVICE, pad_token_id=tokenizer.pad_token_id)
 
-    # TODO (exercise 2.B): experiments, one model at a time (see README)
-    # BERT
-    # tune = get_tune("bert-base-uncased")
-    # config = {"arch": "bert", "model_name": "bert-base-uncased", "lr": 5e-5, "dropout": 0.1}
-    # config, best_f1, _ = tune("lr", [...], config, -1)
-    #
-    # GPT2: add_prefix_space is required by the GPT2 tokenizer with pre-split words
-    # tune = get_tune("openai-community/gpt2", add_prefix_space=True)
-    # config = {"arch": "gpt2", "model_name": "openai-community/gpt2", "lr": 5e-5, "dropout": 0.1}
-    # config, best_f1, _ = tune("lr", [...], config, -1)
+            train_dataset = IntentsAndSlots(train_raw, lang, tokenizer, subtoken, append_eos)
+            dev_dataset = IntentsAndSlots(dev_raw, lang, tokenizer, subtoken, append_eos)
+            test_dataset = IntentsAndSlots(test_raw, lang, tokenizer, subtoken, append_eos)
+
+            loaders_cache[key] = (
+                DataLoader(train_dataset, batch_size=128, collate_fn=collate, shuffle=True),
+                DataLoader(dev_dataset, batch_size=64, collate_fn=collate),
+                DataLoader(test_dataset, batch_size=64, collate_fn=collate),
+            )
+        return loaders_cache[key]
+
+    tune = partial(run_tuning, lang=lang, device=DEVICE, get_loaders=get_loaders)
+
+    # BERT (encoder-only), as in the Joint BERT paper
+    config = {"arch": "bert", "model_name": "bert-base-uncased", "lr": 5e-5, "dropout": 0.1}
+    best_f1 = -1
+
+    # 0: learning rate tuning (typical BERT fine-tuning range)
+    config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4], config, best_f1)
+
+    # 1: dropout before the output layers
+    # config, best_f1, _ = tune("dropout", [0.0, 0.3], config, best_f1)
+
+    # GPT2 (decoder-only): first vs last sub-token for the slots, last word vs appended eos for the intent
+    # config = {"arch": "gpt2", "model_name": "openai-community/gpt2", "lr": 5e-5, "dropout": 0.1,
+    #           "subtoken": "first", "gpt2_cls": False}
+    # best_f1 = -1
+    # config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4], config, best_f1)
+    # config, best_f1, _ = tune("subtoken", ["last"], config, best_f1)
+    # config, best_f1, _ = tune("gpt2_cls", [True], config, best_f1)
+    # config, best_f1, _ = tune("dropout", [0.0, 0.3], config, best_f1)

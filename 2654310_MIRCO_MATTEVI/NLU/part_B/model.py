@@ -1,5 +1,6 @@
 # Joint intent classification and slot filling on top of pretrained GPT2 and BERT.
 
+import torch
 import torch.nn as nn
 from transformers import BertModel, GPT2Model
 
@@ -31,11 +32,12 @@ class JointBERT(nn.Module):
         Returns:
             Tuple (slots, intent): per-token logits (B, L, n_slots), per-utterance logits (B, n_intents).
         """
-        # TODO (exercise 2.B):
-        #   outputs = self.bert(input_ids, attention_mask=attention_mask)
-        #   slots = self.slot_out(self.dropout(outputs.last_hidden_state))
-        #   intent = self.intent_out(self.dropout(outputs.pooler_output))
-        raise NotImplementedError
+        outputs = self.bert(input_ids, attention_mask=attention_mask)
+        slots = self.slot_out(self.dropout(outputs.last_hidden_state)) # one slot label per sub-token
+        # pooler_output = tanh(W h_cls + b): the [CLS] state through BERT's pooler, pretrained
+        # on next sentence prediction (as in HF's BertForSequenceClassification)
+        intent = self.intent_out(self.dropout(outputs.pooler_output))
+        return slots, intent # (B, L, n_slots), (B, n_intents)
 
 
 class JointGPT2(nn.Module):
@@ -68,9 +70,13 @@ class JointGPT2(nn.Module):
         Returns:
             Tuple (slots, intent): per-token logits (B, L, n_slots), per-utterance logits (B, n_intents).
         """
-        # TODO (exercise 2.B):
-        #   x = self.dropout(self.gpt2(input_ids, attention_mask=attention_mask).last_hidden_state)
-        #   slots = self.slot_out(x)
-        #   last_idx = attention_mask.sum(dim=1) - 1  # last real token (right padding)
-        #   intent = self.intent_out(x[torch.arange(B), last_idx])
-        raise NotImplementedError
+        x = self.gpt2(input_ids, attention_mask=attention_mask).last_hidden_state
+        x = self.dropout(x)
+        slots = self.slot_out(x) # one slot label per sub-token
+
+        # for sequence i in the batch, the vector of its last real token (right padding):
+        # the last word, or the appended eos token (append_eos), as the CLS token of Part 2.A
+        last_idx = attention_mask.sum(dim=1) - 1
+        last_tokens = x[torch.arange(x.shape[0], device=x.device), last_idx]
+        intent = self.intent_out(last_tokens)
+        return slots, intent # (B, L, n_slots), (B, n_intents)

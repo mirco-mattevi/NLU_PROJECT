@@ -31,9 +31,22 @@ def train_loop(data, optimizer, criterion_slots, criterion_intents, model):
     Returns:
         List of per-batch joint losses.
     """
-    # TODO (exercise 2.B): same as Part 2.A's train_loop, with
-    # model(batch['input_ids'], batch['attention_mask']) as forward pass.
-    raise NotImplementedError
+    model.train()
+    loss_array = []
+
+    for batch in data:
+        optimizer.zero_grad() # zero the gradient so that it doesn't accumulate across batches
+        slots, intent = model(batch['input_ids'], batch['attention_mask']) # forward pass
+        slots = slots.permute(0, 2, 1) # (B, n_slots, L), required by CrossEntropyLoss
+
+        loss_intent = criterion_intents(intent, batch['intents'])
+        loss_slot = criterion_slots(slots, batch['y_slots']) # PAD_LABEL positions are ignored
+        loss = loss_intent + loss_slot # simplest joint-training strategy: unweighted sum (as in the paper)
+        loss_array.append(loss.item())
+        loss.backward() # backpropagation
+        optimizer.step() # update the model's parameters
+
+    return loss_array
 
 
 def eval_loop(data, criterion_slots, criterion_intents, model, lang):
@@ -57,9 +70,44 @@ def eval_loop(data, criterion_slots, criterion_intents, model, lang):
             intent_report: sklearn classification_report() output_dict.
             loss_array: list of per-batch joint losses.
     """
-    # TODO (exercise 2.B): mirror Part 2.A's eval_loop; for each sequence keep the
-    # positions where y_slots != PAD_LABEL and pair them with batch['words'].
-    raise NotImplementedError
+    model.eval()
+    loss_array = []
+    ref_intents, hyp_intents = [], []
+    ref_slots, hyp_slots = [], []
+
+    with torch.no_grad():
+        for batch in data:
+            slots, intents = model(batch['input_ids'], batch['attention_mask']) # forward pass
+            slots = slots.permute(0, 2, 1) # (B, n_slots, L), required by CrossEntropyLoss
+            loss_intent = criterion_intents(intents, batch['intents'])
+            loss_slot = criterion_slots(slots, batch['y_slots'])
+            loss_array.append((loss_intent + loss_slot).item())
+
+            # intent inference: id of the most likely intent -> label
+            out_intents = [lang.id2intent[x] for x in torch.argmax(intents, dim=1).tolist()]
+            gt_intents = [lang.id2intent[x] for x in batch['intents'].tolist()]
+            ref_intents.extend(gt_intents)
+            hyp_intents.extend(out_intents)
+
+            # slot inference: back from sub-tokens to words. The positions whose ground truth
+            # is not PAD_LABEL are exactly one per word (the sub-token carrying its label),
+            # in order, so they can be paired with the original words for conll
+            output_slots = torch.argmax(slots, dim=1) # best slot label for each sub-token
+            for id_seq, seq in enumerate(output_slots):
+                labeled = batch['y_slots'][id_seq] != PAD_LABEL # Get only sub-tokens that carry the label
+                gt_ids = batch['y_slots'][id_seq][labeled].tolist()
+                to_decode = seq[labeled].tolist()
+                utterance = batch['words'][id_seq]
+                assert len(utterance) == len(gt_ids) # one label per word
+
+                # build (word, slot_label) for predicted and gt as expected by conll
+                ref_slots.append([(utterance[id_el], lang.id2slot[elem]) for id_el, elem in enumerate(gt_ids)])
+                hyp_slots.append([(utterance[id_el], lang.id2slot[elem]) for id_el, elem in enumerate(to_decode)])
+
+    results = evaluate(ref_slots, hyp_slots)
+
+    report_intent = classification_report(ref_intents, hyp_intents, zero_division=False, output_dict=True)
+    return results, report_intent, loss_array
 
 
 def train_and_evaluate_model(
@@ -113,7 +161,8 @@ def train_and_evaluate_model(
             )
 
             # the model is selected on dev slot F1, but patience is also reset when the dev loss
-            # improves (same criterion as Part 2.A)
+            # improves: in the first epochs slot F1 stays ~0 (only "O" predicted) while the
+            # loss keeps decreasing, and stopping on F1 alone would end training there
             improved = False
             f1 = results_dev['total']['f']
             if f1 > best_f1:
@@ -152,7 +201,8 @@ def save_model(path, model, lang, config):
         path: destination file.
         model: the JointBERT or JointGPT2 model.
         lang: utils.Lang instance whose slot/intent vocabularies are saved.
-        config: configuration of the model, dict with "arch", "model_name", "lr" and "dropout".
+        config: configuration of the model, dict with "arch", "model_name", "lr", "dropout"
+            (and, for GPT2, "subtoken" and "gpt2_cls", needed to rebuild its input data).
     """
     saving_object = {
         "model": model.state_dict(),
@@ -200,7 +250,8 @@ def multiple_runs(train_loader, dev_loader, test_loader, lang, config,
         train_loader, dev_loader, test_loader: DataLoaders for each split (tokenized
             with the tokenizer of config["model_name"]).
         lang: utils.Lang instance.
-        config: dict with "arch" (key of MODELS), "model_name", "lr" and "dropout".
+        config: dict with "arch" (key of MODELS), "model_name", "lr", "dropout"
+            (and, for GPT2, the data options "subtoken" and "gpt2_cls").
         device: torch device to build each model on.
         n_epochs: maximum number of training epochs per run.
         runs: number of independent training runs (seeded 0 .. runs-1).
@@ -267,20 +318,23 @@ def format_results(res):
     )
 
 
-def run_tuning(name, values, config, best_f1, lang, device, train_loader, dev_loader, test_loader, runs=5):
+def run_tuning(name, values, config, best_f1, lang, device, get_loaders, runs=5):
     """
     Tunes a single hyperparameter: trains one candidate per value of `name`, keeping all the
     other hyperparameters fixed to `config`. A value is accepted only if it improves the mean
     dev slot F1 (same procedure as Part 2.A).
 
     Args:
-        name: hyperparameter to tune ("lr" or "dropout").
+        name: hyperparameter to tune: "lr", "dropout", or the GPT2 data options
+            "subtoken" and "gpt2_cls".
         values: candidate values for `name`.
-        config: current best configuration, dict with "arch", "model_name", "lr" and "dropout".
+        config: current best configuration, dict with "arch", "model_name", "lr", "dropout"
+            (and, for GPT2, "subtoken" and "gpt2_cls").
         best_f1: mean dev slot F1 to beat.
         lang: utils.Lang instance.
         device: torch device to train on.
-        train_loader, dev_loader, test_loader: DataLoaders for each split.
+        get_loaders: function config -> (train_loader, dev_loader, test_loader): the data
+            depend on the config (tokenizer, subtoken, gpt2_cls), unlike in Part 2.A.
         runs: number of independent training runs per candidate.
     Returns:
         Tuple (best_config, best_f1, best_res), where best_res is the multiple_runs dict of
@@ -296,6 +350,7 @@ def run_tuning(name, values, config, best_f1, lang, device, train_loader, dev_lo
     for value in values:
         candidate = {**config, name: value}
         start = time.time()
+        train_loader, dev_loader, test_loader = get_loaders(candidate)
         res = multiple_runs(train_loader, dev_loader, test_loader, lang, candidate, device, runs=runs)
         minutes = (time.time() - start) / 60
 
