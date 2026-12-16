@@ -66,8 +66,9 @@ if __name__ == "__main__":
     config = {"arch": "bert", "model_name": "bert-base-uncased", "lr": 5e-5, "dropout": 0.1}
     best_f1 = -1
 
-    # 0: learning rate tuning (typical BERT fine-tuning range)
-    config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4], config, best_f1)
+    # 0: learning rate tuning: typical BERT fine-tuning range, extended above 1e-4 since with
+    # batch size 128 (4x the batch 32 of the BERT recipe) a larger learning rate is expected
+    config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4, 3e-4, 5e-4], config, best_f1)
 
     # 1: dropout before the output layers
     # config, best_f1, _ = tune("dropout", [0.0, 0.3], config, best_f1)

@@ -119,7 +119,7 @@ def train_and_evaluate_model(
     dev_loader,
     test_loader,
     lang,
-    n_epochs=20,
+    n_epochs=40,
     patience=3,
 ):
     """
@@ -239,7 +239,7 @@ def plot_losses(history, path, title='Train and Dev Losses'):
 
 
 def multiple_runs(train_loader, dev_loader, test_loader, lang, config,
-                  device, n_epochs=20, runs=5, patience=3):
+                  device, n_epochs=40, runs=5, patience=3):
     """
     Fine-tunes the pretrained model `runs` times and aggregates dev and test performance.
 
@@ -258,13 +258,14 @@ def multiple_runs(train_loader, dev_loader, test_loader, lang, config,
         patience: early-stopping patience per run.
     Returns:
         dict with:
-            "dev_f1s", "test_f1s", "test_accs": numpy arrays, one entry per run.
+            "dev_f1s", "test_f1s", "test_accs", "epochs": numpy arrays, one entry per run
+                ("epochs": number of epochs trained before early stopping, or n_epochs).
             "best_model", "history": model and loss history of the run with the best dev slot F1.
     """
     n_slots = len(lang.slot2id)
     n_intents = len(lang.intent2id)
 
-    dev_f1s, test_f1s, test_accs = [], [], []
+    dev_f1s, test_f1s, test_accs, epochs = [], [], [], []
     best_run_f1, best_run_model, best_run_history = -1, None, None
     for seed in tqdm(range(runs)):
         # run i always uses seed i: every candidate sees the same initializations and batch
@@ -285,20 +286,24 @@ def multiple_runs(train_loader, dev_loader, test_loader, lang, config,
         dev_f1s.append(run_f1)
         test_f1s.append(results_test['total']['f'])
         test_accs.append(intent_test['accuracy'])
+        epochs.append(len(history["sampled_epochs"]))
 
+        run_model.to('cpu') # free the GPU for the next run (only the best run's model is kept)
         if run_f1 > best_run_f1:
-            best_run_f1, best_run_model, best_run_history = run_f1, run_model.to('cpu'), history
+            best_run_f1, best_run_model, best_run_history = run_f1, run_model, history
 
     res = {
         "dev_f1s": np.asarray(dev_f1s),
         "test_f1s": np.asarray(test_f1s),
         "test_accs": np.asarray(test_accs),
+        "epochs": np.asarray(epochs),
         "best_model": best_run_model,
         "history": best_run_history,
     }
     print('Dev Slot F1', round(res["dev_f1s"].mean(), 3), '+-', round(res["dev_f1s"].std(), 3))
     print('Test Slot F1', round(res["test_f1s"].mean(), 3), '+-', round(res["test_f1s"].std(), 3))
     print('Test Intent Acc', round(res["test_accs"].mean(), 3), '+-', round(res["test_accs"].std(), 3))
+    print('Epochs', res["epochs"].tolist())
     return res
 
 
@@ -318,7 +323,7 @@ def format_results(res):
     )
 
 
-def run_tuning(name, values, config, best_f1, lang, device, get_loaders, runs=5):
+def run_tuning(name, values, config, best_f1, lang, device, get_loaders, runs=5, n_epochs=40):
     """
     Tunes a single hyperparameter: trains one candidate per value of `name`, keeping all the
     other hyperparameters fixed to `config`. A value is accepted only if it improves the mean
@@ -336,6 +341,7 @@ def run_tuning(name, values, config, best_f1, lang, device, get_loaders, runs=5)
         get_loaders: function config -> (train_loader, dev_loader, test_loader): the data
             depend on the config (tokenizer, subtoken, gpt2_cls), unlike in Part 2.A.
         runs: number of independent training runs per candidate.
+        n_epochs: maximum number of training epochs per run.
     Returns:
         Tuple (best_config, best_f1, best_res), where best_res is the multiple_runs dict of
         the accepted candidate (None if no value beats `best_f1`).
@@ -345,13 +351,15 @@ def run_tuning(name, values, config, best_f1, lang, device, get_loaders, runs=5)
     arch = config["arch"] # prefix of plots and checkpoints, both models are tuned in the same folder
 
     with open("README.md", "a") as f:
-        f.write(f"\n[{arch} {name} tuning] starting from {config} (dev slot F1 to beat: {best_f1:.4f})\n")
+        f.write(f"\n[{arch} {name} tuning, max {n_epochs} epochs] starting from {config} "
+                f"(dev slot F1 to beat: {best_f1:.4f})\n")
 
     for value in values:
         candidate = {**config, name: value}
         start = time.time()
         train_loader, dev_loader, test_loader = get_loaders(candidate)
-        res = multiple_runs(train_loader, dev_loader, test_loader, lang, candidate, device, runs=runs)
+        res = multiple_runs(train_loader, dev_loader, test_loader, lang, candidate, device,
+                            n_epochs=n_epochs, runs=runs)
         minutes = (time.time() - start) / 60
 
         with open("README.md", "a") as f:

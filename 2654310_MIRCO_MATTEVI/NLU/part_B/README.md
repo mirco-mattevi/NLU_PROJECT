@@ -36,7 +36,12 @@
 - Each candidate is trained 5 times (run i with seed i), compared on the mean dev slot F1, and the
   test scores are only reported. Patience 3, reset when either the dev slot F1 or the dev loss
   improves; the best-dev model is evaluated on the test set.
-- At most 20 epochs, as for the LoRA fine-tuning in Part 1.B. AdamW on all parameters.
+- At most 40 epochs (the largest value of the max-epochs grid of Joint BERT), AdamW on all
+  parameters. The usual 2-4 epochs of BERT fine-tuning assume batch size 32 on larger datasets:
+  here (batch 128, ~4.5k training utterances) an epoch is only ~35 updates. A first lr sweep
+  with at most 20 epochs is kept below: lr 1e-5, 3e-5 and 5e-5 took about the same time (~40
+  min), a sign that they were stopped by the epoch limit rather than by early stopping, while
+  1e-4 finished sooner.
 - The GPT2 data options (`subtoken`, `gpt2_cls`) are tuned with `run_tuning` like the other
   hyperparameters: the DataLoaders are built from the configuration (`get_loaders` in `main.py`).
 - GPT2's final hidden states have a large norm (~200-400), so its new output layers start with
