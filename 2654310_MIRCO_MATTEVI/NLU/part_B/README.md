@@ -48,3 +48,14 @@
   large wrong logits and training starts slower than BERT's.
 
 ## Results
+
+[bert lr tuning, max 40 epochs] starting from {'arch': 'bert', 'model_name': 'bert-base-uncased', 'lr': 5e-05, 'dropout': 0.1} (dev slot F1 to beat: -1.0000)
+lr=1e-05 | dev slot F1: 0.9721 +- 0.0009 | test slot F1: 0.9458 +- 0.0028 | test intent acc: 0.9736 +- 0.0015 | 88.8 min
+lr=3e-05 | dev slot F1: 0.9831 +- 0.0019 | test slot F1: 0.9540 +- 0.0017 | test intent acc: 0.9758 +- 0.0015 | 78.1 min
+lr=5e-05 | dev slot F1: 0.9822 +- 0.0006 | test slot F1: 0.9532 +- 0.0015 | test intent acc: 0.9725 +- 0.0047 | 48.5 min
+lr=0.0001 | dev slot F1: 0.9824 +- 0.0020 | test slot F1: 0.9527 +- 0.0019 | test intent acc: 0.9745 +- 0.0011 | 39.2 min
+lr=0.0003 | dev slot F1: 0.9736 +- 0.0031 | test slot F1: 0.9429 +- 0.0028 | test intent acc: 0.9630 +- 0.0044 | 26.3 min
+lr=0.0005 | dev slot F1: 0.6780 +- 0.3587 | test slot F1: 0.6451 +- 0.3470 | test intent acc: 0.8688 +- 0.0877 | 20.5 min
+--> best lr=3e-05 | dev slot F1: 0.9831 +- 0.0019 | test slot F1: 0.9540 +- 0.0017 | test intent acc: 0.9758 +- 0.0015
+
+(NOTE: lr = 1e-05 reached the cap of 40 epochs every time!)

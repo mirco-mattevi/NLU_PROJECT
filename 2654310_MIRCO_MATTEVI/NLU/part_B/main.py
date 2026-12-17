@@ -68,16 +68,24 @@ if __name__ == "__main__":
 
     # 0: learning rate tuning: typical BERT fine-tuning range, extended above 1e-4 since with
     # batch size 128 (4x the batch 32 of the BERT recipe) a larger learning rate is expected
-    config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4, 3e-4, 5e-4], config, best_f1)
+    # config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4, 3e-4, 5e-4], config, best_f1)
+    # result of the lr sweep above (see README): lr=3e-5, mean dev slot F1 0.9831
+    config, best_f1 = {**config, "lr": 3e-5}, 0.9831
 
     # 1: dropout before the output layers
     # config, best_f1, _ = tune("dropout", [0.0, 0.3], config, best_f1)
 
     # GPT2 (decoder-only): first vs last sub-token for the slots, last word vs appended eos for the intent
-    # config = {"arch": "gpt2", "model_name": "openai-community/gpt2", "lr": 5e-5, "dropout": 0.1,
-    #           "subtoken": "first", "gpt2_cls": False}
-    # best_f1 = -1
-    # config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4], config, best_f1)
-    # config, best_f1, _ = tune("subtoken", ["last"], config, best_f1)
-    # config, best_f1, _ = tune("gpt2_cls", [True], config, best_f1)
+    config = {"arch": "gpt2", "model_name": "openai-community/gpt2", "lr": 5e-5, "dropout": 0.1,
+              "subtoken": "first", "gpt2_cls": False}
+    best_f1 = -1
+
+    # 0: learning rate tuning: the BERT grid up to
+    # 3e-4 (BERT degrades above it); GPT2's new output layers start from large logits
+    config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4, 3e-4], config, best_f1)
+    # 1: sub-token carrying the slot label: the last one is the only one that has seen the whole word
+    config, best_f1, _ = tune("subtoken", ["last"], config, best_f1)
+    # 2: intent read on an appended eos token instead of the last word
+    config, best_f1, _ = tune("gpt2_cls", [True], config, best_f1)
+    # 3: dropout before the output layers
     # config, best_f1, _ = tune("dropout", [0.0, 0.3], config, best_f1)
