@@ -44,7 +44,11 @@
   1e-4 finished sooner.
 - The GPT2 data options (`subtoken`, `gpt2_cls`) are tuned with `run_tuning` like the other
   hyperparameters: the DataLoaders are built from the configuration (`get_loaders` in `main.py`).
-- GPT2 learns more slowly than BERT, so it needs a ~10x larger lr (3e-4 vs 3e-5):
+- GPT2 tolerates and prefers a larger lr than BERT. The best values are 3e-4 and 3e-5, but both
+  optima are flat: the mean dev slot F1 changes by less than 0.002 in 1e-4 - 5e-4 for GPT2 and in
+  3e-5 - 1e-4 for BERT, i.e. within the std over the seeds. The clear difference is outside these
+  ranges: at 3e-5 GPT2 is still improving after 40 epochs, at 5e-4 BERT becomes unstable.
+  Possible reasons:
   - 3 of its 768 final hidden dimensions are huge and almost constant across tokens (mean |value|
     181, 85, 66 vs a median of 0.3; ~96% of the squared norm, which is ~216 vs ~15 for BERT). The new
     output layers start with large wrong logits (initial max softmax prob 0.41 vs 0.02 for BERT),
@@ -71,6 +75,8 @@ lr=3e-05 | dev slot F1: 0.9529 +- 0.0053 | test slot F1: 0.9062 +- 0.0075 | test
 lr=5e-05 | dev slot F1: 0.9646 +- 0.0022 | test slot F1: 0.9210 +- 0.0035 | test intent acc: 0.9619 +- 0.0026 | 106.2 min
 lr=0.0001 | dev slot F1: 0.9667 +- 0.0017 | test slot F1: 0.9220 +- 0.0045 | test intent acc: 0.9635 +- 0.0040 | 79.7 min
 lr=0.0003 | dev slot F1: 0.9675 +- 0.0021 | test slot F1: 0.9229 +- 0.0021 | test intent acc: 0.9635 +- 0.0027 | 53.0 min
+lr=0.0005 | dev slot F1: 0.9659 +- 0.0022 | test slot F1: 0.9226 +- 0.0042 | test intent acc: 0.9657 +- 0.0029 | 42.4 min
+lr=0.001 | dev slot F1: 0.9630 +- 0.0036 | test slot F1: 0.9157 +- 0.0049 | test intent acc: 0.9592 +- 0.0046 | 42.8 min
 --> best lr=0.0003 | dev slot F1: 0.9675 +- 0.0021 | test slot F1: 0.9229 +- 0.0021 | test intent acc: 0.9635 +- 0.0027
 
 (NOTE: lr = 1e-05 and 3e-05 reached the cap of 40 epochs in every run, 5e-05 in 4 of 5, still slowly
