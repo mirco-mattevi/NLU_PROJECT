@@ -44,8 +44,13 @@
   1e-4 finished sooner.
 - The GPT2 data options (`subtoken`, `gpt2_cls`) are tuned with `run_tuning` like the other
   hyperparameters: the DataLoaders are built from the configuration (`get_loaders` in `main.py`).
-- GPT2's final hidden states have a large norm (~200-400), so its new output layers start with
-  large wrong logits and training starts slower than BERT's.
+- GPT2 learns more slowly than BERT, so it needs a ~10x larger lr (3e-4 vs 3e-5):
+  - 3 of its 768 final hidden dimensions are huge and almost constant across tokens (mean |value|
+    181, 85, 66 vs a median of 0.3; ~96% of the squared norm, which is ~216 vs ~15 for BERT). The new
+    output layers start with large wrong logits (initial max softmax prob 0.41 vs 0.02 for BERT),
+    and AdamW steps of size ~lr learn the small, informative dimensions slowly.
+  - Its pretraining (next-token prediction, left context only) fits token tagging less than
+    BERT's masked LM, so the backbone itself has to change more.
 
 ## Results
 
@@ -59,3 +64,23 @@ lr=0.0005 | dev slot F1: 0.6780 +- 0.3587 | test slot F1: 0.6451 +- 0.3470 | tes
 --> best lr=3e-05 | dev slot F1: 0.9831 +- 0.0019 | test slot F1: 0.9540 +- 0.0017 | test intent acc: 0.9758 +- 0.0015
 
 (NOTE: lr = 1e-05 reached the cap of 40 epochs every time!)
+
+[gpt2 lr tuning, max 40 epochs] starting from {'arch': 'gpt2', 'model_name': 'openai-community/gpt2', 'lr': 5e-05, 'dropout': 0.1, 'subtoken': 'first', 'gpt2_cls': False} (dev slot F1 to beat: -1.0000)
+lr=1e-05 | dev slot F1: 0.8817 +- 0.0083 | test slot F1: 0.8413 +- 0.0112 | test intent acc: 0.9550 +- 0.0036 | 107.9 min
+lr=3e-05 | dev slot F1: 0.9529 +- 0.0053 | test slot F1: 0.9062 +- 0.0075 | test intent acc: 0.9651 +- 0.0038 | 107.9 min
+lr=5e-05 | dev slot F1: 0.9646 +- 0.0022 | test slot F1: 0.9210 +- 0.0035 | test intent acc: 0.9619 +- 0.0026 | 106.2 min
+lr=0.0001 | dev slot F1: 0.9667 +- 0.0017 | test slot F1: 0.9220 +- 0.0045 | test intent acc: 0.9635 +- 0.0040 | 79.7 min
+lr=0.0003 | dev slot F1: 0.9675 +- 0.0021 | test slot F1: 0.9229 +- 0.0021 | test intent acc: 0.9635 +- 0.0027 | 53.0 min
+--> best lr=0.0003 | dev slot F1: 0.9675 +- 0.0021 | test slot F1: 0.9229 +- 0.0021 | test intent acc: 0.9635 +- 0.0027
+
+(NOTE: lr = 1e-05 and 3e-05 reached the cap of 40 epochs in every run, 5e-05 in 4 of 5, still slowly
+improving: with ~35 updates per epoch these lrs converge too slowly, so the lr is chosen for a
+40-epoch budget. 1e-4 and 3e-4 stopped early, at 27-32 and 14-26 epochs.)
+
+[gpt2 subtoken tuning, max 40 epochs] starting from {'arch': 'gpt2', 'model_name': 'openai-community/gpt2', 'lr': 0.0003, 'dropout': 0.1, 'subtoken': 'first', 'gpt2_cls': False} (dev slot F1 to beat: 0.9675)
+subtoken=last | dev slot F1: 0.9728 +- 0.0040 | test slot F1: 0.9284 +- 0.0062 | test intent acc: 0.9660 +- 0.0041 | 47.0 min
+--> best subtoken=last | dev slot F1: 0.9728 +- 0.0040 | test slot F1: 0.9284 +- 0.0062 | test intent acc: 0.9660 +- 0.0041
+
+[gpt2 gpt2_cls tuning, max 40 epochs] starting from {'arch': 'gpt2', 'model_name': 'openai-community/gpt2', 'lr': 0.0003, 'dropout': 0.1, 'subtoken': 'last', 'gpt2_cls': False} (dev slot F1 to beat: 0.9728)
+gpt2_cls=True | dev slot F1: 0.9753 +- 0.0029 | test slot F1: 0.9352 +- 0.0044 | test intent acc: 0.9709 +- 0.0023 | 62.2 min
+--> best gpt2_cls=True | dev slot F1: 0.9753 +- 0.0029 | test slot F1: 0.9352 +- 0.0044 | test intent acc: 0.9709 +- 0.0023

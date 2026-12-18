@@ -82,10 +82,21 @@ if __name__ == "__main__":
 
     # 0: learning rate tuning: the BERT grid up to
     # 3e-4 (BERT degrades above it); GPT2's new output layers start from large logits
-    config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4, 3e-4], config, best_f1)
+    # config, best_f1, _ = tune("lr", [1e-5, 3e-5, 5e-5, 1e-4, 3e-4, 5e-4, 1e-3], config, best_f1)
+    # for completeness, the step 0 grid extended with the larger lrs of step 2b, on the same
+    # configuration (subtoken=first, gpt2_cls=False, best lr 3e-4 with mean dev slot F1 0.9675).
+    # Only reported: the result does not change the configuration of the next steps
+    tune("lr", [5e-4, 1e-3], {**config, "lr": 3e-4}, 0.9675)
     # 1: sub-token carrying the slot label: the last one is the only one that has seen the whole word
-    config, best_f1, _ = tune("subtoken", ["last"], config, best_f1)
+    # config, best_f1, _ = tune("subtoken", ["last"], config, best_f1)
     # 2: intent read on an appended eos token instead of the last word
-    config, best_f1, _ = tune("gpt2_cls", [True], config, best_f1)
+    # config, best_f1, _ = tune("gpt2_cls", [True], config, best_f1)
+    # results of steps 0-2 above (see README): lr=3e-4, subtoken=last, gpt2_cls=True, mean dev slot F1 0.9753
+    config = {**config, "lr": 3e-4, "subtoken": "last", "gpt2_cls": True}
+    best_f1 = 0.9753
+
+    # 2b: the best lr of step 0 (3e-4) was the largest of the grid, so larger values are tried
+    # too, on the current best configuration (readjusting the lr after the other changes)
+    config, best_f1, _ = tune("lr", [5e-4, 1e-3], config, best_f1)
     # 3: dropout before the output layers
     # config, best_f1, _ = tune("dropout", [0.0, 0.3], config, best_f1)
